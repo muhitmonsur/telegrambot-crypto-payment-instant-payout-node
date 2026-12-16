@@ -137,3 +137,79 @@ test('verifyWebhook accepts correctly signed payloads and rejects tampering', ()
     { ok: false, status: 2030, message: 'Signature not matched' }
   );
 });
+
+test('constructor rejects missing or blank credentials', () => {
+  for (const config of [
+    { publicKey: '', secretKey: '' },
+    { publicKey: publicKey, secretKey: '' },
+    { publicKey: '', secretKey: secretKey },
+    { publicKey: '   ', secretKey: secretKey },
+    { publicKey: publicKey, secretKey: '\t' },
+    { publicKey: undefined, secretKey: undefined },
+  ]) {
+    assert.throws(() => new Payerurl({ ...config, fetch: async () => undefined }));
+  }
+});
+
+test('verifyWebhook rejects callbacks signed with empty credentials', () => {
+  const client = new Payerurl({ publicKey, secretKey, fetch: async () => undefined });
+  const body = {
+    order_id: '10',
+    transaction_id: 'FORGED-10',
+    status_code: '200',
+    coin_rcv_amnt: '1',
+    confirm_rcv_amnt: '99999',
+  };
+  const forged = createAuthHeader('', signPayload(buildQueryString(body), ''));
+
+  assert.equal(client.verifyWebhook({ authorization: forged, body }).ok, false);
+  assert.equal(
+    client.verifyWebhook({ authorization: forged, body }).status,
+    2030
+  );
+});
+
+test('verifyWebhook fails closed if credentials are blank at verification time', () => {
+  const client = new Payerurl({ publicKey, secretKey, fetch: async () => undefined });
+  Object.defineProperty(client, 'secretKey', { value: '' });
+  Object.defineProperty(client, 'publicKey', { value: '' });
+  const body = { order_id: '10', transaction_id: 'X', status_code: '200' };
+  const forged = createAuthHeader('', signPayload(buildQueryString(body), ''));
+
+  assert.deepEqual(client.verifyWebhook({ authorization: forged, body }), {
+    ok: false,
+    status: 2030,
+    message: 'Payerurl credentials are not configured',
+  });
+});
+
+test('verifyWebhook does not report an unsigned cancellation', () => {
+  const client = new Payerurl({ publicKey, secretKey, fetch: async () => undefined });
+  const body = { order_id: '11', transaction_id: 'X', status_code: '20000' };
+
+  for (const authorization of [
+    createAuthHeader(publicKey, 'not-a-signature'),
+    createAuthHeader(publicKey, ''),
+    createAuthHeader(publicKey, signPayload(buildQueryString(body), '')),
+  ]) {
+    assert.deepEqual(client.verifyWebhook({ authorization, body }), {
+      ok: false,
+      status: 2030,
+      message: 'Signature not matched',
+    });
+  }
+});
+
+test('verifyWebhook reports a correctly signed cancellation with its payload', () => {
+  const client = new Payerurl({ publicKey, secretKey, fetch: async () => undefined });
+  const body = { order_id: '11', transaction_id: 'X', status_code: '20000' };
+  const authorization = createAuthHeader(
+    publicKey,
+    signPayload(buildQueryString(body), secretKey)
+  );
+
+  const result = client.verifyWebhook({ authorization, body });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 20000);
+  assert.equal(result.payload.order_id, '11');
+});

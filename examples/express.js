@@ -17,9 +17,15 @@ const payerurl = new Payerurl({
   secretKey: process.env.PAYERURL_SECRET_KEY || '',
 });
 
+// Demo order store. Use your database in production.
+const orders = new Map();
+
 app.post('/api/pay', async (req, res) => {
+  const invoiceId = `ORD-${Date.now()}`;
+  orders.set(invoiceId, { paymentMethod: 'payerurl', status: 'pending' });
+
   const result = await payerurl.payment({
-    invoiceId: `ORD-${Date.now()}`,
+    invoiceId,
     amount: Number(req.body.amount) || 1000,
     currency: 'usd',
     data: {
@@ -53,11 +59,25 @@ app.post('/api/payerurl/notify', (req, res) => {
     body: req.body,
   });
 
-  if (!result.ok) {
+  // A signed cancellation (status 20000) also carries result.payload.
+  const verified = result.ok || result.status === 20000 ? result.payload : null;
+  if (!verified) {
     return res.status(400).json({ status: result.status, message: result.message });
   }
 
-  // Update your order: result.payload.order_id
+  // Only act on orders that exist and were placed with PayerURL.
+  const order = orders.get(verified.order_id);
+  if (!order || order.paymentMethod !== 'payerurl') {
+    return res.status(404).json({ status: 2050, message: 'Order not found' });
+  }
+
+  if (result.status === 20000) {
+    if (order.status !== 'paid') order.status = 'cancelled';
+    return res.json({ status: 20000, message: 'Payment cancelled' });
+  }
+
+  order.status = 'paid';
+  order.transactionId = verified.transaction_id;
   console.log('Payment success', result.payload);
 
   return res.json({ status: result.status, message: result.payload });

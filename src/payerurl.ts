@@ -16,6 +16,11 @@ import type {
 
 const DEFAULT_API_URL = 'https://api-v2.payerurl.com/api/telegramPayment';
 
+/** A credential counts as configured only when it is a non-blank string. */
+function hasCredential(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 export class Payerurl {
   private readonly publicKey: string;
   private readonly secretKey: string;
@@ -23,7 +28,7 @@ export class Payerurl {
   private readonly fetch: typeof globalThis.fetch;
 
   constructor(config: PayerurlConfig) {
-    if (!config?.publicKey || !config?.secretKey) {
+    if (!hasCredential(config?.publicKey) || !hasCredential(config?.secretKey)) {
       throw new Error(
         'Payerurl requires publicKey and secretKey. Get them at https://dash.payerurl.com/profile/get-api-credentials'
       );
@@ -137,8 +142,26 @@ export class Payerurl {
   /**
    * Verify an incoming PayerURL webhook (notify) request.
    * Use on your notify_url endpoint (Express, Next.js API route, NestJS, etc.).
+   *
+   * The result only proves the request came from PayerURL. Before changing an
+   * order, also check that the order exists in your system and was created
+   * with PayerURL (for example via `payment()`), not with another payment method.
    */
   verifyWebhook(input: WebhookVerifyInput): WebhookResult {
+    // Fail closed: never verify against missing or blank credentials, since an
+    // HMAC keyed with an empty secret can be forged by anyone.
+    if (!hasCredential(this.publicKey) || !hasCredential(this.secretKey)) {
+      return {
+        ok: false,
+        status: 2030,
+        message: 'Payerurl credentials are not configured',
+      };
+    }
+
+    if (!input?.body || typeof input.body !== 'object') {
+      return { ok: false, status: 2050, message: 'Webhook body not found' };
+    }
+
     const auth = parseAuthToken(input.authorization, input.authStr);
 
     if (!auth) {
@@ -179,16 +202,6 @@ export class Payerurl {
       return { ok: false, status: 2050, message: 'Order ID not found' };
     }
 
-    const statusCode = Number(payload.status_code);
-
-    if (statusCode === 20000) {
-      return { ok: false, status: 20000, message: 'Order Cancelled' };
-    }
-
-    if (statusCode !== 200) {
-      return { ok: false, status: 2050, message: 'Order not complete' };
-    }
-
     // Sign with the same field set as the Laravel NotifyController (raw body values)
     const signData: Record<string, unknown> = {
       order_id: input.body.order_id,
@@ -206,8 +219,20 @@ export class Payerurl {
     const query = buildQueryString(signData);
     const expected = signPayload(query, this.secretKey);
 
-    if (!safeEqual(expected, auth.signature)) {
+    if (!auth.signature || !safeEqual(expected, auth.signature)) {
       return { ok: false, status: 2030, message: 'Signature not matched' };
+    }
+
+    // Only interpret the status after the signature is verified, so an
+    // unsigned request can never report an order as cancelled.
+    const statusCode = Number(payload.status_code);
+
+    if (statusCode === 20000) {
+      return { ok: false, status: 20000, message: 'Order Cancelled', payload };
+    }
+
+    if (statusCode !== 200) {
+      return { ok: false, status: 2050, message: 'Order not complete' };
     }
 
     return {

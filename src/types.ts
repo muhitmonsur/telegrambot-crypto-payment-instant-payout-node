@@ -90,6 +90,8 @@ export interface WebhookFailure {
   ok: false;
   status: number;
   message: string;
+  /** Present only for a signed cancellation (status 20000). */
+  payload?: WebhookPayload;
 }
 
 export type WebhookResult = WebhookSuccess | WebhookFailure;

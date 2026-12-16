@@ -1,6 +1,6 @@
 {
   "name": "@muhitmonsur/telegrambot-crypto-payment-instant-payout-node",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "access": "public",
   "description": "Crypto payment gateway SDK and Binance API for Node.js frameworks",
   "keywords": [
@@ -12,10 +12,10 @@
     "binance payment",
     "bitcoin payment",
     "crypto api",
-	"bitcoin payment gateway",
-	"best crypto payment gateway", 
-	  "fiat to crypto payment gateway",
-	  "cryptocurrency payment gateway"
+    "bitcoin payment gateway",
+    "best crypto payment gateway",
+    "fiat to crypto payment gateway",
+    "cryptocurrency payment gateway"
   ],
   "type": "module",
   "main": "./dist/index.cjs",
